@@ -1,6 +1,10 @@
+[![make.fun · turkey-run-game-01](https://make.fun/badge/turkey-run-game-01.svg)](https://make.fun/bounty/turkey-run-game-01?utm_source=github&utm_medium=readme&utm_campaign=turkey-run-game-01)
+[![rank](https://make.fun/badge/turkey-run-game-01/yawmn/gobblewood-escape/rank.svg)](https://make.fun/bounty/turkey-run-game-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=turkey-run-game-01)
+[![reward](https://make.fun/badge/turkey-run-game-01/yawmn/gobblewood-escape/reward.svg)](https://make.fun/bounty/turkey-run-game-01?utm_source=github&utm_medium=readme&utm_campaign=turkey-run-game-01)
+
 # Gobblewood Escape
 
-A turkey escape game for the [Make.fun bounty "Make the best turkey escape game"](https://make.fun) (`turkey-run-game-01`).
+A turkey escape game for the [Make.fun bounty "Make the best turkey escape game"](https://make.fun/bounty/turkey-run-game-01) (`turkey-run-game-01`).
 
 **Gus the turkey sprints 1,000 m from the farmhouse to Gobblewood forest at dusk, outrunning the farmer.** Thanksgiving is coming. The farmer is coming faster. Jump the fences, slide under the carving knives, dodge the ovens, grab the corn — and don't get caught.
 
