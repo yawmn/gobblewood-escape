@@ -48,7 +48,7 @@ Vanilla JS + Canvas 2D, ES modules. No framework, no build step, no external ass
 
 ## QA
 
-- Headless sim: 12/12 pass
+- Headless sim: 27/27 pass
 - Playwright bot playtest: wins the full 1,500 m run (3,092 steps, 3 lives kept, 1 hide used, 0 softlocks)
 - Input latency (cold start): ~18 ms (budget 100 ms)
 - 60 FPS on full Chromium, 0 console errors, 0 external requests
