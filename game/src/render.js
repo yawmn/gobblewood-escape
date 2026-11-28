@@ -20,27 +20,117 @@ export function createRenderer(canvas) {
     return Math.min(1, Math.max(0, state.distance / GOAL_M));
   }
 
+  // G1 light rig: ONE low sun in the west (left), sinking and warming as
+  // dusk deepens. Every lit effect in the scene keys off these two numbers,
+  // so the whole scene shares one light direction. Deterministic: pure
+  // functions of state.distance (via dusk) and state.time (sin only).
+  function sunPos(state) {
+    const d = dusk(state);
+    return { x: 250, y: 320 + d * 310, d };
+  }
+
+  // 1 while the sun is up, fading to 0 as it sinks below the horizon.
+  function sunAlpha(state) {
+    const d = dusk(state);
+    if (d < 0.8) return 1;
+    return Math.max(0, 1 - (d - 0.8) / 0.15);
+  }
+
+  // The moon fades in only once the sun is gone (late Forest Edge / win).
+  function moonAlpha(state) {
+    const d = dusk(state);
+    if (d < 0.78) return 0;
+    return Math.min(1, (d - 0.78) / 0.17);
+  }
+
+  // Warm rim-light strength on sun-facing (left) edges; dies with the sun.
+  function rimStrength(state) {
+    return sunAlpha(state) * 0.85;
+  }
+
+  // Stroke one path with warm sun rim light; a no-op once the sun has set.
+  // The save/restore keeps the caller's line width and cap untouched.
+  function rimPath(state, width, drawPath) {
+    const r = rimStrength(state);
+    if (r <= 0.05) return;
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 196, 110, ${r})`;
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    drawPath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function sky(state) {
     const d = dusk(state);
+    const sun = sunPos(state);
+    const sA = sunAlpha(state);
+    const mA = moonAlpha(state);
     const g = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
     g.addColorStop(0, mix('#3a4a6b', '#0d1b2e', d));
     g.addColorStop(0.55, mix('#e8843c', '#274b63', d));
     g.addColorStop(1, mix('#f7b267', '#3d6b7a', d));
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, VIEW.width, GROUND_Y + 2);
-    // Low sun, sinking as the run goes on.
-    const sunX = 1020;
-    const sunY = 300 + d * 130;
-    const sg = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 190);
-    sg.addColorStop(0, 'rgba(255, 214, 130, 0.95)');
-    sg.addColorStop(0.25, 'rgba(255, 170, 80, 0.55)');
-    sg.addColorStop(1, 'rgba(255, 170, 80, 0)');
-    ctx.fillStyle = sg;
-    ctx.fillRect(sunX - 200, sunY - 200, 400, 400);
-    ctx.fillStyle = mix('#ffd682', '#f4e8c8', d);
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, 42, 0, Math.PI * 2);
-    ctx.fill();
+    // Warm haze hugging the horizon, strongest on the sun side (left).
+    if (sA > 0) {
+      const hz = ctx.createRadialGradient(sun.x, GROUND_Y, 20, sun.x, GROUND_Y, 560);
+      hz.addColorStop(0, `rgba(255, 176, 92, ${0.34 * sA})`);
+      hz.addColorStop(0.55, `rgba(255, 150, 70, ${0.16 * sA})`);
+      hz.addColorStop(1, 'rgba(255, 150, 70, 0)');
+      ctx.fillStyle = hz;
+      ctx.fillRect(0, GROUND_Y - 560, VIEW.width, 560);
+    }
+    // Layered sun: big soft halo + amber mid ring + white-yellow core.
+    // The disc warms from pale gold to deep amber as the run goes on, and
+    // sinks with it — by the win it is below the horizon, fully faded.
+    if (sA > 0) {
+      const sg = ctx.createRadialGradient(sun.x, sun.y, 8, sun.x, sun.y, 330);
+      sg.addColorStop(0, `rgba(255, 224, 150, ${0.9 * sA})`);
+      sg.addColorStop(0.22, `rgba(255, 178, 84, ${0.55 * sA})`);
+      sg.addColorStop(0.55, `rgba(255, 146, 58, ${0.22 * sA})`);
+      sg.addColorStop(1, 'rgba(255, 146, 58, 0)');
+      ctx.fillStyle = sg;
+      ctx.fillRect(sun.x - 340, sun.y - 340, 680, 680);
+      ctx.fillStyle = mix('#ff9e3d', '#ff6a1a', d);
+      ctx.globalAlpha = sA;
+      ctx.beginPath();
+      ctx.arc(sun.x, sun.y, 54, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = mix('#ffcf6e', '#ff9a2e', d);
+      ctx.beginPath();
+      ctx.arc(sun.x, sun.y, 42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = mix('#fff3c0', '#ffcf7d', d);
+      ctx.beginPath();
+      ctx.arc(sun.x, sun.y, 29, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    // Cold moon: disc + blue-white glow, fixed deterministic position.
+    // Only once the sun has set, so the two lights never fight.
+    if (mA > 0) {
+      const mx = 1060;
+      const my = 150;
+      const mg = ctx.createRadialGradient(mx, my, 6, mx, my, 170);
+      mg.addColorStop(0, `rgba(198, 220, 255, ${0.55 * mA})`);
+      mg.addColorStop(0.4, `rgba(170, 200, 245, ${0.22 * mA})`);
+      mg.addColorStop(1, 'rgba(170, 200, 245, 0)');
+      ctx.fillStyle = mg;
+      ctx.fillRect(mx - 180, my - 180, 360, 360);
+      ctx.fillStyle = `rgba(238, 243, 255, ${mA})`;
+      ctx.beginPath();
+      ctx.arc(mx, my, 34, 0, Math.PI * 2);
+      ctx.fill();
+      // Craters: fixed positions, same cold shading as the disc edge.
+      ctx.fillStyle = `rgba(190, 205, 230, ${0.85 * mA})`;
+      ctx.beginPath();
+      ctx.arc(mx - 10, my - 6, 7, 0, Math.PI * 2);
+      ctx.arc(mx + 9, my + 10, 5, 0, Math.PI * 2);
+      ctx.arc(mx + 12, my - 13, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
     // Stars come out late in the run.
     if (d > 0.45) {
       ctx.fillStyle = `rgba(255,255,255,${(d - 0.45) * 1.4})`;
@@ -52,10 +142,157 @@ export function createRenderer(canvas) {
     }
   }
 
+  // Slow dusk clouds: three soft pink-lit clusters drifting with the world
+  // (scrollX) and with time. Very low opacity — they tint empty sky, never
+  // cover the HUD (they live at y >= 94) or any gameplay. Clear at night
+  // so the moon owns the sky.
+  function clouds(state) {
+    const d = dusk(state);
+    if (d > 0.85) return;
+    const defs = [
+      { x: 420, y: 130, s: 1.0 },
+      { x: 820, y: 200, s: 1.4 },
+      { x: 1120, y: 110, s: 0.8 },
+    ];
+    const span = VIEW.width + 500;
+    ctx.fillStyle = mix('#ffb08a', '#8a6a8a', d);
+    ctx.globalAlpha = 0.13;
+    for (const c of defs) {
+      let cx = (c.x - state.scrollX * 0.05 + state.time * 3) % span;
+      if (cx < -250) cx += span;
+      ctx.beginPath();
+      ctx.ellipse(cx, c.y, 90 * c.s, 16 * c.s, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx - 55 * c.s, c.y + 6, 55 * c.s, 12 * c.s, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + 60 * c.s, c.y + 5, 60 * c.s, 13 * c.s, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // God rays: 4 warm beams fanning down-right from the sun to the ground.
+  // Drawn AFTER the hills (so the shafts read over the distant ridge) but
+  // BEFORE barns, decor and objects (so the world occludes them). The sun
+  // sits at y >= 320 and the beams only go down-right, so the HUD strip
+  // (top 62 px) is never touched. Strongest in The Barn — that is where
+  // the hide shot is framed.
+  function godRays(state) {
+    const sA = sunAlpha(state);
+    if (sA <= 0) return;
+    const sun = sunPos(state);
+    const barnBoost = state.phaseName === 'The Barn' ? 1.6 : 1.0;
+    const shimmer = 1 + Math.sin(state.time * 0.4) * 0.08;
+    const rayTargets = [430, 640, 860, 1100];
+    for (let i = 0; i < rayTargets.length; i += 1) {
+      const tx = rayTargets[i];
+      const wNear = 18 + i * 5;
+      const wFar = 60 + i * 12;
+      const a = 0.13 * sA * barnBoost * shimmer;
+      const rg = ctx.createLinearGradient(sun.x, sun.y, tx, GROUND_Y);
+      rg.addColorStop(0, `rgba(255, 196, 110, ${a})`);
+      rg.addColorStop(0.7, `rgba(255, 180, 90, ${a * 0.55})`);
+      rg.addColorStop(1, 'rgba(255, 180, 90, 0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.moveTo(sun.x - wNear * 0.4, sun.y + wNear * 0.3);
+      ctx.lineTo(sun.x + wNear * 0.6, sun.y - wNear * 0.2);
+      ctx.lineTo(tx + wFar, GROUND_Y);
+      ctx.lineTo(tx - wFar, GROUND_Y);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
   function mix(a, b, t) {
     const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
     const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
     return `rgb(${pa.map((v, i) => Math.round(v + (pb[i] - v) * t)).join(',')})`;
+  }
+
+  // Horizontal board lines + staggered vertical seams on a barn wall.
+  function plankWall(x, yTop, w, h) {
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.20)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let y = yTop + 26; y < yTop + h; y += 26) {
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + w, y);
+    }
+    ctx.stroke();
+    ctx.beginPath();
+    let row = 0;
+    for (let y = yTop; y < yTop + h; y += 26, row += 1) {
+      for (let k = 0; k < 3; k += 1) {
+        const sx = x + 34 + k * 62 + (row % 2) * 30;
+        if (sx > x + w - 8) continue;
+        ctx.moveTo(sx, y);
+        ctx.lineTo(sx, Math.min(y + 26, yTop + h));
+      }
+    }
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  }
+
+  // Shingle rows across a gable roof: left slope (lx,by)-(tx,ty), flat top
+  // to (tx2,ty), right slope to (rx,by). Rows run between the slopes.
+  function roofShingles(lx, by, tx, ty, tx2, rx, rows) {
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.22)';
+    ctx.lineWidth = 2;
+    for (let r = 1; r <= rows; r += 1) {
+      const t = r / (rows + 1);
+      const y = by + (ty - by) * t;
+      const xl = lx + (tx - lx) * t;
+      const xr = rx + (tx2 - rx) * t;
+      ctx.beginPath();
+      ctx.moveTo(xl, y);
+      ctx.lineTo(xr, y);
+      ctx.stroke();
+      ctx.beginPath();
+      for (let sx = xl + 18 + (r % 2) * 13; sx < xr - 6; sx += 26) {
+        ctx.moveTo(sx, y);
+        ctx.lineTo(sx, y + 8);
+      }
+      ctx.stroke();
+    }
+    ctx.lineWidth = 1;
+  }
+
+  // A lit window: warm glow, bright panes, dark cross frame.
+  function litWindow(x, y, w, h) {
+    const wg = ctx.createRadialGradient(x + w / 2, y + h / 2, 2, x + w / 2, y + h / 2, 46);
+    wg.addColorStop(0, 'rgba(255, 196, 90, 0.5)');
+    wg.addColorStop(1, 'rgba(255, 196, 90, 0)');
+    ctx.fillStyle = wg;
+    ctx.fillRect(x - 34, y - 34, w + 68, h + 68);
+    ctx.fillStyle = '#ffd28a';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = '#3a2a18';
+    ctx.fillRect(x + w / 2 - 2, y, 4, h);
+    ctx.fillRect(x, y + h / 2 - 2, w, 4);
+    ctx.strokeStyle = '#3a2a18';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
+    ctx.lineWidth = 1;
+  }
+
+  // Individual straw strokes fanning out of a hay mound. Angles come from a
+  // fixed golden-angle sequence — no randomness, same strokes every run.
+  function strawStrokes(cx, cy, r, count, a0, a1) {
+    const cols = ['#e8c25e', '#d9a441', '#b9852f', '#f0d47a'];
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.6;
+    for (let k = 0; k < count; k += 1) {
+      const ang = a0 + ((k * 2.39996) % (a1 - a0));
+      const len = r * (0.25 + ((k * 37) % 10) / 33);
+      const x0 = cx + Math.cos(ang) * r * 0.55;
+      const y0 = cy + Math.sin(ang) * r * 0.55;
+      ctx.strokeStyle = cols[k % cols.length];
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x0 + Math.cos(ang) * len, y0 + Math.sin(ang) * len);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 1;
   }
 
   function hills(state) {
@@ -107,8 +344,33 @@ export function createRenderer(canvas) {
     ctx.lineTo(bx + 274, GROUND_Y - 200);
     ctx.closePath();
     ctx.fill();
+    // Sun rim on the roof's west slope and the west wall.
+    rimPath(state, 4, () => {
+      ctx.beginPath();
+      ctx.moveTo(bx - 14, GROUND_Y - 200);
+      ctx.lineTo(bx + 40, GROUND_Y - 258);
+      ctx.moveTo(bx, GROUND_Y - 198);
+      ctx.lineTo(bx, GROUND_Y - 4);
+    });
+    plankWall(bx, GROUND_Y - 200, 260, 200);
+    roofShingles(bx - 14, GROUND_Y - 200, bx + 40, GROUND_Y - 258, bx + 220, bx + 274, 3);
     ctx.fillStyle = mix('#6e271d', '#2e110b', d);
     ctx.fillRect(bx + 104, GROUND_Y - 120, 52, 120);
+    // Door planks + handle.
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(bx + 121, GROUND_Y - 120);
+    ctx.lineTo(bx + 121, GROUND_Y);
+    ctx.moveTo(bx + 138, GROUND_Y - 120);
+    ctx.lineTo(bx + 138, GROUND_Y);
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    ctx.fillStyle = '#c8a86a';
+    ctx.beginPath();
+    ctx.arc(bx + 148, GROUND_Y - 58, 3, 0, Math.PI * 2);
+    ctx.fill();
+    litWindow(bx + 198, GROUND_Y - 178, 26, 30);
     ctx.strokeStyle = mix('#e8dcc0', '#8a7a5a', d);
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -139,6 +401,10 @@ export function createRenderer(canvas) {
         ctx.arc(x, GROUND_Y - 78, 34, 0, Math.PI * 2);
         ctx.arc(x + 22, GROUND_Y - 60, 26, 0, Math.PI * 2);
         ctx.fill();
+        rimPath(state, 3, () => {
+          ctx.beginPath();
+          ctx.arc(x, GROUND_Y - 78, 34, Math.PI * 0.85, Math.PI * 1.5);
+        });
         ctx.fillStyle = mix('#5a3a22', '#1c130c', d);
         ctx.fillRect(x - 5, GROUND_Y - 58, 10, 58);
       } else if (item.type === 'bush') {
@@ -147,6 +413,10 @@ export function createRenderer(canvas) {
         ctx.arc(x, GROUND_Y - 14, 22, 0, Math.PI * 2);
         ctx.arc(x + 20, GROUND_Y - 10, 16, 0, Math.PI * 2);
         ctx.fill();
+        rimPath(state, 3, () => {
+          ctx.beginPath();
+          ctx.arc(x, GROUND_Y - 14, 22, Math.PI * 0.85, Math.PI * 1.5);
+        });
       } else if (item.type === 'flower') {
         ctx.strokeStyle = mix('#4a7c3a', '#14301e', d);
         ctx.beginPath();
@@ -162,6 +432,11 @@ export function createRenderer(canvas) {
         ctx.beginPath();
         ctx.arc(x, GROUND_Y - 20, 26, 0, Math.PI * 2);
         ctx.fill();
+        strawStrokes(x, GROUND_Y - 20, 26, 10, 0, Math.PI * 2);
+        rimPath(state, 3, () => {
+          ctx.beginPath();
+          ctx.arc(x, GROUND_Y - 20, 26, Math.PI * 0.9, Math.PI * 1.5);
+        });
         ctx.strokeStyle = mix('#b9852f', '#5a4218', d);
         ctx.beginPath();
         ctx.arc(x, GROUND_Y - 20, 18, 0, Math.PI * 2);
@@ -170,6 +445,24 @@ export function createRenderer(canvas) {
         ctx.fillStyle = mix('#7a5a38', '#241a10', d);
         ctx.fillRect(x, GROUND_Y - 44, 8, 44);
         ctx.fillRect(x - 14, GROUND_Y - 38, 36, 6);
+        // Wood grain + nail heads.
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x + 2, GROUND_Y - 42);
+        ctx.lineTo(x + 2, GROUND_Y - 2);
+        ctx.moveTo(x - 12, GROUND_Y - 36);
+        ctx.lineTo(x + 20, GROUND_Y - 36);
+        ctx.stroke();
+        ctx.fillStyle = '#3a2a18';
+        ctx.beginPath();
+        ctx.arc(x + 4, GROUND_Y - 38, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        rimPath(state, 2, () => {
+          ctx.beginPath();
+          ctx.moveTo(x, GROUND_Y - 44);
+          ctx.lineTo(x, GROUND_Y);
+        });
       } else if (item.type === 'barn') {
         ctx.fillStyle = mix('#a33d2e', '#4a1c14', d);
         ctx.fillRect(x, GROUND_Y - 150, 150, 150);
@@ -180,8 +473,31 @@ export function createRenderer(canvas) {
         ctx.closePath();
         ctx.fillStyle = mix('#7c2d22', '#38140e', d);
         ctx.fill();
+        rimPath(state, 4, () => {
+          ctx.beginPath();
+          ctx.moveTo(x - 12, GROUND_Y - 150);
+          ctx.lineTo(x + 75, GROUND_Y - 205);
+          ctx.moveTo(x, GROUND_Y - 148);
+          ctx.lineTo(x, GROUND_Y - 4);
+        });
+        plankWall(x, GROUND_Y - 150, 150, 150);
+        roofShingles(x - 12, GROUND_Y - 150, x + 75, GROUND_Y - 205, x + 75, x + 162, 2);
         ctx.fillStyle = mix('#e8dcc0', '#8a7a5a', d);
         ctx.fillRect(x + 55, GROUND_Y - 84, 40, 84);
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x + 68, GROUND_Y - 84);
+        ctx.lineTo(x + 68, GROUND_Y);
+        ctx.moveTo(x + 82, GROUND_Y - 84);
+        ctx.lineTo(x + 82, GROUND_Y);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        ctx.fillStyle = '#c8a86a';
+        ctx.beginPath();
+        ctx.arc(x + 90, GROUND_Y - 42, 3, 0, Math.PI * 2);
+        ctx.fill();
+        litWindow(x + 112, GROUND_Y - 128, 20, 24);
         ctx.strokeStyle = mix('#e8dcc0', '#8a7a5a', d);
         ctx.beginPath();
         ctx.moveTo(x + 55, GROUND_Y - 84);
@@ -190,7 +506,12 @@ export function createRenderer(canvas) {
         ctx.lineTo(x + 55, GROUND_Y);
         ctx.stroke();
       } else if (item.type === 'windmill') {
-        ctx.fillStyle = mix('#8a6a44', '#2e2114', d);
+        // Tapered tower, lit from the left, board lines across it, blades
+        // with a lit hub.
+        const wg = ctx.createLinearGradient(x + 20, 0, x + 70, 0);
+        wg.addColorStop(0, mix('#a8845a', '#3a2a1a', d));
+        wg.addColorStop(1, mix('#8a6a44', '#2e2114', d));
+        ctx.fillStyle = wg;
         ctx.beginPath();
         ctx.moveTo(x + 20, GROUND_Y);
         ctx.lineTo(x + 32, GROUND_Y - 150);
@@ -198,6 +519,16 @@ export function createRenderer(canvas) {
         ctx.lineTo(x + 70, GROUND_Y);
         ctx.closePath();
         ctx.fill();
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.18)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let h = 30; h < 150; h += 30) {
+          const half = 25 - (h / 150) * 12;
+          ctx.moveTo(x + 45 - half, GROUND_Y - h);
+          ctx.lineTo(x + 45 + half, GROUND_Y - h);
+        }
+        ctx.stroke();
+        ctx.lineWidth = 1;
         const a = state.time * 0.7 + item.wobble;
         ctx.strokeStyle = mix('#e8dcc0', '#6a5a44', d);
         ctx.lineWidth = 7;
@@ -209,6 +540,15 @@ export function createRenderer(canvas) {
           ctx.stroke();
         }
         ctx.lineWidth = 1;
+        ctx.fillStyle = mix('#f4e8c8', '#8a7a5a', d);
+        ctx.beginPath();
+        ctx.arc(x + 45, GROUND_Y - 150, 7, 0, Math.PI * 2);
+        ctx.fill();
+        rimPath(state, 2, () => {
+          ctx.beginPath();
+          ctx.moveTo(x + 20, GROUND_Y);
+          ctx.lineTo(x + 32, GROUND_Y - 150);
+        });
       }
     }
   }
@@ -219,6 +559,17 @@ export function createRenderer(canvas) {
     ctx.fillRect(0, GROUND_Y, VIEW.width, VIEW.height - GROUND_Y);
     ctx.fillStyle = mix('#7d5a38', '#33291d', d);
     ctx.fillRect(0, GROUND_Y, VIEW.width, 10);
+    // Warm pool of low sunlight on the ground, sun side (left). Fades as
+    // the sun sets; at night the ground goes cold and dark instead.
+    const sA = sunAlpha(state);
+    if (sA > 0) {
+      const pg = ctx.createRadialGradient(150, GROUND_Y + 34, 10, 150, GROUND_Y + 34, 430);
+      pg.addColorStop(0, `rgba(255, 186, 96, ${0.15 * sA})`);
+      pg.addColorStop(0.6, `rgba(255, 170, 80, ${0.07 * sA})`);
+      pg.addColorStop(1, 'rgba(255, 170, 80, 0)');
+      ctx.fillStyle = pg;
+      ctx.fillRect(0, GROUND_Y, 620, VIEW.height - GROUND_Y);
+    }
     // Grass tufts scrolling past.
     ctx.strokeStyle = mix('#4a7c3a', '#1a3020', d);
     ctx.lineWidth = 2;
@@ -232,6 +583,16 @@ export function createRenderer(canvas) {
       ctx.stroke();
     }
     ctx.lineWidth = 1;
+    // Pebbles and speckles on the dirt, scrolling with the world (fixed
+    // hash positions — deterministic, same dirt every run).
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
+    for (let i = 0; i < 40; i += 1) {
+      const px = ((i * 373 - state.scrollX) % (VIEW.width + 40) + VIEW.width + 40) % (VIEW.width + 40) - 20;
+      const py = GROUND_Y + 18 + ((i * 197) % 68);
+      ctx.beginPath();
+      ctx.arc(px, py, 2 + (i % 3), 0, Math.PI * 2);
+      ctx.fill();
+    }
     // Speed lines when running fast.
     if (state.distance > 0) {
       ctx.strokeStyle = 'rgba(255,255,255,0.14)';
@@ -246,6 +607,59 @@ export function createRenderer(canvas) {
     }
   }
 
+  // Long shadows, cast to the RIGHT (away from the low sun on the left).
+  // Length grows as the sun sinks: shadowLen = height * (0.9 + 2.0 * dusk).
+  // One pass, right after the ground and before every object, so shadows
+  // lie on the ground surface and never cover a hazard, pickup or the HUD.
+  function groundShadow(x0, x1, height, d, alpha = 0.3, lift = 0) {
+    const len = Math.min(430, height * (0.9 + d * 2.0) * (1 - Math.min(0.45, lift / 500)));
+    if (len < 8) return;
+    ctx.fillStyle = `rgba(16, 10, 5, ${alpha})`;
+    ctx.beginPath();
+    ctx.moveTo(x0, GROUND_Y + 3);
+    ctx.lineTo(x1 + len, GROUND_Y + 3);
+    ctx.lineTo(x1 + len - 20, GROUND_Y + 14);
+    ctx.lineTo(x0 + 4, GROUND_Y + 14);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function shadows(state) {
+    const d = dusk(state);
+    const sA = sunAlpha(state);
+    if (sA <= 0) return; // no sun, no shadows — night is lit by the moon
+    const a = 0.3 * sA;
+    // Barn backdrop + decor barns (recomputed from the same formulas).
+    if (state.phaseName === 'The Barn') {
+      const bx = 980 - ((state.scrollX * 0.12) % 1500);
+      groundShadow(bx - 14, bx + 274, 258, d, 0.32 * sA);
+    }
+    for (const item of state.decor) {
+      const x = item.x;
+      if (x < -260 || x > VIEW.width + 260) continue;
+      if (item.type === 'tree') groundShadow(x - 5, x + 5, 112, d, a);
+      else if (item.type === 'barn') groundShadow(x - 12, x + 162, 205, d, 0.32 * sA);
+      else if (item.type === 'windmill') groundShadow(x + 20, x + 70, 150, d, a);
+      else if (item.type === 'fencepost') groundShadow(x - 14, x + 22, 44, d, a * 0.8);
+      else if (item.type === 'hay') groundShadow(x - 26, x + 26, 46, d, a);
+      else if (item.type === 'bush') groundShadow(x - 22, x + 36, 30, d, a * 0.7);
+    }
+    for (const h of state.hazards) {
+      if (h.kind === 'fence') groundShadow(h.x - 4, h.x + 50, 110, d, a);
+      else if (h.kind === 'hay') groundShadow(h.x + 10, h.x + 74, 64, d, a);
+      else if (h.kind === 'oven') groundShadow(h.x, h.x + 120, 128, d, a);
+      else if (h.kind === 'knife') groundShadow(h.x, h.x + 54, 196, d, a);
+    }
+    for (const s of state.hideStacks) groundShadow(s.x, s.x + s.width, 100, d, 0.32 * sA);
+    // Farmer (same screen-x formula as drawFarmer).
+    const hidden = state.hide && state.hide.hidden;
+    const fx = hidden ? 40 : PLAYER.x - 100 - state.gap * 7;
+    if (fx >= -140) groundShadow(fx - 34, fx + 14, 128, d, a);
+    // Turkey: the shadow stays on the ground and shortens as it jumps.
+    const lift = GROUND_Y - PLAYER.height - state.turkey.y;
+    groundShadow(PLAYER.x + 4, PLAYER.x + PLAYER.width - 4, 76, d, a, Math.max(0, lift));
+  }
+
   function drawTurkey(state, opts = {}) {
     const t = state.turkey;
     const sliding = t.sliding;
@@ -253,26 +667,61 @@ export function createRenderer(canvas) {
     const cx = PLAYER.x + 32;
     const run = Math.sin(t.runCycle * 2.4);
     const squash = t.squash || 0;
+    // Run bob: the body rises and falls with the stride (grounded only).
+    const bobY = sliding ? 0 : (t.grounded ? run * 2 : 0);
     ctx.save();
-    ctx.translate(cx, top + (sliding ? 40 : 76));
+    ctx.translate(cx, top + (sliding ? 40 : 76) + bobY);
     ctx.scale(1 + squash * 0.12, 1 - squash * 0.12);
     if (sliding) {
-      // Low, stretched, beak forward.
-      ctx.fillStyle = '#8a5a2b';
+      // Low, stretched, beak forward — same layered treatment as standing.
+      const bg = ctx.createRadialGradient(-16, -22, 4, -6, -16, 42);
+      bg.addColorStop(0, '#b57e42');
+      bg.addColorStop(0.6, '#8a5a2b');
+      bg.addColorStop(1, '#6e4520');
+      ctx.fillStyle = bg;
       ctx.beginPath();
       ctx.ellipse(-6, -16, 34, 15, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#a06a33';
+      // Belly scallops: overlapping feather rows on the low body.
+      ctx.fillStyle = 'rgba(90, 58, 26, 0.5)';
+      for (let r = 0; r < 2; r += 1) {
+        for (let c = 0; c < 4; c += 1) {
+          ctx.beginPath();
+          ctx.ellipse(-24 + c * 13, -20 + r * 8, 6, 3.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // Layered tail feathers, fanned back along the ground.
       for (let i = 0; i < 4; i += 1) {
         ctx.save();
         ctx.translate(-36, -14);
         ctx.rotate(-0.5 - i * 0.28);
+        ctx.fillStyle = i === 0 ? '#a06a33' : '#8a5a2b';
         ctx.beginPath();
         ctx.ellipse(-16, 0, 20, 7, 0, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = '#5a3a1a';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(2, 0);
+        ctx.lineTo(-32, 0);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255, 220, 150, 0.45)';
+        ctx.beginPath();
+        ctx.ellipse(-16, 0, 20, 7, 0, Math.PI * 0.6, Math.PI * 1.4);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        ctx.fillStyle = '#d94f3d';
+        ctx.beginPath();
+        ctx.ellipse(-34, 0, 5, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       }
-      ctx.fillStyle = '#7c4a20';
+      // Head with shaded beak, snood and wattle.
+      const hg = ctx.createRadialGradient(22, -26, 2, 26, -22, 15);
+      hg.addColorStop(0, '#9a6a35');
+      hg.addColorStop(1, '#6e4520');
+      ctx.fillStyle = hg;
       ctx.beginPath();
       ctx.arc(26, -22, 13, 0, Math.PI * 2);
       ctx.fill();
@@ -283,13 +732,43 @@ export function createRenderer(canvas) {
       ctx.lineTo(36, -15);
       ctx.closePath();
       ctx.fill();
+      ctx.fillStyle = '#d98a1a';
+      ctx.beginPath();
+      ctx.moveTo(36, -18);
+      ctx.lineTo(46, -17);
+      ctx.lineTo(36, -14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#c23a2e';
+      ctx.beginPath();
+      ctx.ellipse(35, -15, 3, 6, 0.3, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = '#d94f3d';
       ctx.beginPath();
-      ctx.arc(34, -12, 4, 0, Math.PI * 2);
+      ctx.ellipse(34, -12, 4, 8, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1c130c';
+      ctx.beginPath();
+      ctx.arc(29, -26, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(30, -27, 1.2, 0, Math.PI * 2);
       ctx.fill();
     } else {
       const air = !t.grounded;
-      // Fanned tail.
+      // Fanned tail: a darker back row, then the front row with a shaft,
+      // a red tip and a warm sheen on the sun side of every feather.
+      for (let i = -1; i <= 1; i += 1) {
+        ctx.save();
+        ctx.translate(-26, -50);
+        ctx.rotate(i * 0.55 - 0.1);
+        ctx.fillStyle = '#6e4520';
+        ctx.beginPath();
+        ctx.ellipse(0, -26, 12, 28, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
       for (let i = -2; i <= 2; i += 1) {
         ctx.save();
         ctx.translate(-26, -52);
@@ -298,42 +777,116 @@ export function createRenderer(canvas) {
         ctx.beginPath();
         ctx.ellipse(0, -24, 11, 26, 0, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = '#5a3a1a';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(0, -2);
+        ctx.lineTo(0, -46);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255, 220, 150, 0.45)';
+        ctx.beginPath();
+        ctx.ellipse(0, -24, 11, 26, 0, Math.PI * 0.6, Math.PI * 1.4);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        if (i === -2) {
+          rimPath(state, 2, () => {
+            ctx.beginPath();
+            ctx.ellipse(0, -24, 11, 26, 0, Math.PI * 0.6, Math.PI * 1.4);
+          });
+        }
         ctx.fillStyle = '#d94f3d';
         ctx.beginPath();
         ctx.ellipse(0, -44, 6, 9, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
-      // Body.
-      ctx.fillStyle = '#8a5a2b';
+      // Body: radial gradient — lit from the upper left (the low sun),
+      // darker toward the lower right. Belly patch + feather scallops.
+      const bg = ctx.createRadialGradient(-10, -48, 6, 0, -38, 48);
+      bg.addColorStop(0, '#c08a4a');
+      bg.addColorStop(0.55, '#8a5a2b');
+      bg.addColorStop(1, '#6e4520');
+      ctx.fillStyle = bg;
       ctx.beginPath();
       ctx.ellipse(0, -38, 30, 34, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#a06a33';
+      ctx.fillStyle = '#a9743a';
       ctx.beginPath();
-      ctx.ellipse(4, -30, 20, 22, 0, 0, Math.PI * 2);
+      ctx.ellipse(6, -28, 18, 20, 0, 0, Math.PI * 2);
       ctx.fill();
-      // Wing.
+      ctx.fillStyle = 'rgba(90, 58, 26, 0.5)';
+      for (let r = 0; r < 3; r += 1) {
+        for (let c = 0; c < 3; c += 1) {
+          ctx.beginPath();
+          ctx.ellipse(-14 + c * 12, -52 + r * 11, 6, 3.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      rimPath(state, 3, () => {
+        ctx.beginPath();
+        ctx.ellipse(0, -38, 30, 34, 0, Math.PI * 0.65, Math.PI * 1.35);
+      });
+      // Wing: three layered feathers, flapping harder in the air.
+      const wingAng = air ? -0.9 : -0.25 + run * 0.18;
+      ctx.save();
+      ctx.translate(-4, -36);
+      ctx.rotate(wingAng);
+      ctx.fillStyle = '#5a3a1a';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 18, 22, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = '#6e4520';
       ctx.beginPath();
-      ctx.ellipse(-4, -36, 16, 20, air ? -0.9 : -0.25 + run * 0.12, 0, Math.PI * 2);
+      ctx.ellipse(2, -2, 15, 19, 0, 0, Math.PI * 2);
       ctx.fill();
-      // Legs.
+      ctx.fillStyle = '#7c4f26';
+      ctx.beginPath();
+      ctx.ellipse(4, -4, 11, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 220, 150, 0.4)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 18, 22, 0, Math.PI * 0.6, Math.PI * 1.4);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      ctx.restore();
+      // Legs with feet: three toes each, swinging with the stride.
       ctx.strokeStyle = '#f5a623';
       ctx.lineWidth = 5;
       const legSwing = air ? 0.5 : run * 0.55;
+      const foot1x = -6 + Math.sin(legSwing) * 12;
+      const foot2x = 8 + Math.sin(legSwing + Math.PI) * 12;
       ctx.beginPath();
       ctx.moveTo(-6, -8);
-      ctx.lineTo(-6 + Math.sin(legSwing) * 12, 0);
+      ctx.lineTo(foot1x, 0);
       ctx.moveTo(8, -8);
-      ctx.lineTo(8 + Math.sin(legSwing + Math.PI) * 12, 0);
+      ctx.lineTo(foot2x, 0);
       ctx.stroke();
+      ctx.strokeStyle = '#e8912a';
+      ctx.lineWidth = 3;
+      for (const fx of [foot1x, foot2x]) {
+        ctx.beginPath();
+        ctx.moveTo(fx, 0);
+        ctx.lineTo(fx - 5, 5);
+        ctx.moveTo(fx, 0);
+        ctx.lineTo(fx, 6);
+        ctx.moveTo(fx, 0);
+        ctx.lineTo(fx + 5, 5);
+        ctx.stroke();
+      }
       ctx.lineWidth = 1;
-      // Head, beak, wattle, eye.
-      ctx.fillStyle = '#7c4a20';
+      // Head, beak, snood, wattle, eye.
+      const hg = ctx.createRadialGradient(16, -70, 2, 20, -66, 16);
+      hg.addColorStop(0, '#9a6a35');
+      hg.addColorStop(1, '#6e4520');
+      ctx.fillStyle = hg;
       ctx.beginPath();
       ctx.arc(20, -66, 14, 0, Math.PI * 2);
       ctx.fill();
+      rimPath(state, 2, () => {
+        ctx.beginPath();
+        ctx.arc(20, -66, 14, Math.PI * 0.7, Math.PI * 1.3);
+      });
       ctx.fillStyle = '#f5a623';
       ctx.beginPath();
       ctx.moveTo(32, -70);
@@ -341,18 +894,37 @@ export function createRenderer(canvas) {
       ctx.lineTo(32, -58);
       ctx.closePath();
       ctx.fill();
+      ctx.fillStyle = '#d98a1a';
+      ctx.beginPath();
+      ctx.moveTo(32, -63);
+      ctx.lineTo(44, -62);
+      ctx.lineTo(32, -57);
+      ctx.closePath();
+      ctx.fill();
+      // Snood: the red flap draping over the beak.
+      ctx.fillStyle = '#c23a2e';
+      ctx.beginPath();
+      ctx.ellipse(33, -60, 3, 7, 0.3, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = '#d94f3d';
       ctx.beginPath();
       ctx.ellipse(28, -54, 4, 8, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#a82e22';
+      ctx.beginPath();
+      ctx.ellipse(29, -52, 2.5, 5, 0.3, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#1c130c';
       ctx.beginPath();
       ctx.arc(24, -70, 3, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(25, -71, 1.2, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }
-
   function drawFarmer(state) {
     // Screen x from the gap: 30 m behind = just off the left edge, lantern glow
     // giving him away; 0 m = on top of the turkey. While hidden he stops at
@@ -370,8 +942,16 @@ export function createRenderer(canvas) {
     lg.addColorStop(1, 'rgba(255, 179, 71, 0)');
     ctx.fillStyle = lg;
     ctx.fillRect(-150, -165, 185, 185);
-    // Body: long coat, hat, arm reaching forward.
-    ctx.fillStyle = '#2e2a26';
+    // Body: long coat, lit from the left (the low sun), buttons down the
+    // front and a shirt collar at the neck. Walk cycle: the arms swing in
+    // opposition and the boots alternate under the hem (sin of state.time —
+    // deterministic, same as the old bob).
+    const walk = Math.sin(state.time * 9);
+    const cg = ctx.createLinearGradient(-34, 0, 14, 0);
+    cg.addColorStop(0, '#453c33');
+    cg.addColorStop(0.5, '#2e2a26');
+    cg.addColorStop(1, '#1f1b18');
+    ctx.fillStyle = cg;
     ctx.beginPath();
     ctx.moveTo(-34, 0);
     ctx.lineTo(-28, -78);
@@ -379,10 +959,52 @@ export function createRenderer(canvas) {
     ctx.lineTo(14, 0);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#3a2e22';
+    rimPath(state, 3, () => {
+      ctx.beginPath();
+      ctx.moveTo(-34, -2);
+      ctx.lineTo(-28, -78);
+      ctx.moveTo(-30, -104);
+      ctx.lineTo(-28, -128);
+    });
+    // Shirt collar peeking above the coat.
+    ctx.fillStyle = '#e8dcc0';
     ctx.beginPath();
-    ctx.ellipse(-11, -92, 17, 15, 0, 0, Math.PI * 2);
+    ctx.moveTo(-16, -78);
+    ctx.lineTo(-6, -78);
+    ctx.lineTo(-11, -68);
+    ctx.closePath();
     ctx.fill();
+    // Coat buttons.
+    ctx.fillStyle = '#c8a86a';
+    for (let b = 0; b < 3; b += 1) {
+      ctx.beginPath();
+      ctx.arc(-10, -58 + b * 18, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Boots stepping out from under the hem, alternating with the stride.
+    ctx.fillStyle = '#1c1713';
+    ctx.fillRect(-30 + walk * 5, -7, 15, 7);
+    ctx.fillRect(-4 - walk * 5, -7, 15, 7);
+    ctx.fillStyle = 'rgba(255, 196, 110, 0.35)';
+    ctx.fillRect(-30 + walk * 5, -7, 3, 7);
+    // Face: skin, grey beard, nose, eyes under the hat brim.
+    ctx.fillStyle = '#d9a06a';
+    ctx.beginPath();
+    ctx.ellipse(-11, -92, 15, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e8e0d0';
+    ctx.beginPath();
+    ctx.ellipse(-11, -84, 13, 9, 0, 0, Math.PI);
+    ctx.fill();
+    ctx.fillStyle = '#c98d5a';
+    ctx.beginPath();
+    ctx.moveTo(-8, -92);
+    ctx.lineTo(-4, -88);
+    ctx.lineTo(-8, -86);
+    ctx.closePath();
+    ctx.fill();
+    // Hat: crown + brim, with a dark red band and a lit top edge.
+    ctx.fillStyle = '#3a2e22';
     ctx.fillRect(-34, -104, 46, 8);
     ctx.beginPath();
     ctx.moveTo(-30, -104);
@@ -391,23 +1013,54 @@ export function createRenderer(canvas) {
     ctx.lineTo(4, -104);
     ctx.closePath();
     ctx.fill();
+    ctx.fillStyle = '#7c2d22';
+    ctx.fillRect(-29, -108, 35, 6);
+    ctx.strokeStyle = 'rgba(255, 220, 150, 0.4)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-28, -128);
+    ctx.lineTo(6, -128);
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    // Front arm reaching forward, swinging with the stride.
     ctx.strokeStyle = '#2e2a26';
     ctx.lineWidth = 9;
     ctx.beginPath();
     ctx.moveTo(0, -66);
-    ctx.lineTo(30, -52);
+    ctx.lineTo(30 + walk * 6, -52 - walk * 4);
     ctx.stroke();
     ctx.lineWidth = 1;
-    // Lantern in the other hand.
+    // Back arm holding the lantern, swinging the other way.
+    ctx.strokeStyle = '#2e2a26';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(-26, -66);
+    ctx.lineTo(-52 - walk * 5, -72 + walk * 3);
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    const lx = -58 - walk * 5;
+    const ly = -76 + walk * 3;
+    // Lantern in the back hand: glass, bright core, cap and handle.
     ctx.fillStyle = '#ffb347';
-    ctx.fillRect(-62, -76, 12, 16);
+    ctx.fillRect(lx - 6, ly, 12, 16);
+    ctx.fillStyle = '#ffe9a8';
+    ctx.fillRect(lx - 3, ly + 4, 6, 8);
     ctx.fillStyle = '#2e2a26';
-    ctx.fillRect(-64, -80, 16, 5);
-    ctx.fillRect(-64, -60, 16, 4);
+    ctx.fillRect(lx - 8, ly - 4, 16, 5);
+    ctx.fillRect(lx - 8, ly + 16, 16, 4);
+    ctx.strokeStyle = '#2e2a26';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(lx, ly - 4, 6, Math.PI, 0);
+    ctx.stroke();
+    ctx.lineWidth = 1;
     // Eyes glinting under the hat.
-    ctx.fillStyle = '#ffb347';
-    ctx.fillRect(-18, -94, 4, 3);
-    ctx.fillRect(-8, -94, 4, 3);
+    ctx.fillStyle = '#1c130c';
+    ctx.fillRect(-18, -95, 4, 3);
+    ctx.fillRect(-8, -95, 4, 3);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-17, -95, 1.5, 1.5);
+    ctx.fillRect(-7, -95, 1.5, 1.5);
     // Search bubble: "?" while the turkey hides, "!" for 0.5 s after a
     // forced exit (he found the turkey).
     const bubble = hidden ? '?' : (state.hide && state.hide.forcedT > 0 ? '!' : null);
@@ -441,11 +1094,44 @@ export function createRenderer(canvas) {
         ctx.fillRect(h.x - 4, GROUND_Y - 96, 54, 9);
         ctx.fillRect(h.x - 4, GROUND_Y - 62, 54, 9);
         ctx.fillRect(h.x - 4, GROUND_Y - 28, 54, 9);
+        // Wood grain on rails and posts + nail heads at every joint.
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (const ry of [-93, -59, -25]) {
+          ctx.moveTo(h.x - 2, GROUND_Y + ry);
+          ctx.lineTo(h.x + 48, GROUND_Y + ry);
+        }
+        ctx.moveTo(h.x + 3, GROUND_Y - 108);
+        ctx.lineTo(h.x + 3, GROUND_Y - 2);
+        ctx.moveTo(h.x + 39, GROUND_Y - 108);
+        ctx.lineTo(h.x + 39, GROUND_Y - 2);
+        ctx.stroke();
+        ctx.fillStyle = '#3a2a18';
+        for (const ry of [-91, -57, -23]) {
+          for (const px of [5, 41]) {
+            ctx.beginPath();
+            ctx.arc(h.x + px, GROUND_Y + ry, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        rimPath(state, 2, () => {
+          ctx.beginPath();
+          ctx.moveTo(h.x, GROUND_Y - 110);
+          ctx.lineTo(h.x, GROUND_Y);
+          ctx.moveTo(h.x - 4, GROUND_Y - 96);
+          ctx.lineTo(h.x + 50, GROUND_Y - 96);
+        });
       } else if (h.kind === 'hay') {
         ctx.fillStyle = mix('#d9a441', '#7a5a20', d);
         ctx.beginPath();
         ctx.arc(h.x + 42, GROUND_Y - 32, 32, 0, Math.PI * 2);
         ctx.fill();
+        strawStrokes(h.x + 42, GROUND_Y - 32, 32, 14, 0, Math.PI * 2);
+        rimPath(state, 3, () => {
+          ctx.beginPath();
+          ctx.arc(h.x + 42, GROUND_Y - 32, 32, Math.PI * 0.9, Math.PI * 1.5);
+        });
         ctx.strokeStyle = mix('#b9852f', '#5a4218', d);
         ctx.lineWidth = 3;
         ctx.beginPath();
@@ -453,14 +1139,38 @@ export function createRenderer(canvas) {
         ctx.stroke();
         ctx.lineWidth = 1;
       } else if (h.kind === 'oven') {
-        // Brick oven with a fire mouth and chimney.
+        // Brick oven with a fire mouth and chimney. Bricks vary shade to
+        // shade (checkerboard), the fire flickers with sin(state.time) and
+        // the chimney breathes three slow smoke puffs, all deterministic.
         ctx.fillStyle = mix('#9a4a38', '#4a211a', d);
         ctx.fillRect(h.x, GROUND_Y - 96, 120, 96);
-        ctx.fillStyle = mix('#7c382a', '#381610', d);
+        rimPath(state, 3, () => {
+          ctx.beginPath();
+          ctx.moveTo(h.x, GROUND_Y - 96);
+          ctx.lineTo(h.x, GROUND_Y);
+        });
         for (let r = 0; r < 3; r += 1) {
-          for (let c = 0; c < 4; c += 1) ctx.fillRect(h.x + 6 + c * 30, GROUND_Y - 88 + r * 26, 24, 4);
+          for (let c = 0; c < 4; c += 1) {
+            ctx.fillStyle = (r + c) % 2 === 0 ? mix('#7c382a', '#381610', d) : mix('#a85440', '#4a1e16', d);
+            ctx.fillRect(h.x + 6 + c * 30, GROUND_Y - 88 + r * 26, 24, 4);
+            ctx.fillRect(h.x + 6 + c * 30, GROUND_Y - 84 + r * 26, 24, 18);
+          }
         }
+        // Chimney + cap.
+        ctx.fillStyle = mix('#7c382a', '#381610', d);
         ctx.fillRect(h.x + 88, GROUND_Y - 128, 20, 34);
+        ctx.fillStyle = mix('#5a2a20', '#2a100c', d);
+        ctx.fillRect(h.x + 84, GROUND_Y - 132, 28, 6);
+        // Smoke puffs: rise and loop on a fixed 5 s cycle per puff.
+        for (let i = 0; i < 3; i += 1) {
+          const cyc = ((state.time * 0.25 + i / 3) % 1);
+          const px = h.x + 98 + Math.sin(state.time * 0.9 + i * 2.1) * (4 + cyc * 10);
+          const py = GROUND_Y - 138 - cyc * 56;
+          ctx.fillStyle = `rgba(200, 200, 200, ${(1 - cyc) * 0.28})`;
+          ctx.beginPath();
+          ctx.arc(px, py, 5 + cyc * 9, 0, Math.PI * 2);
+          ctx.fill();
+        }
         const fg = ctx.createRadialGradient(h.x + 60, GROUND_Y - 30, 4, h.x + 60, GROUND_Y - 30, 46);
         fg.addColorStop(0, 'rgba(255, 200, 80, 0.95)');
         fg.addColorStop(0.5, 'rgba(255, 110, 30, 0.75)');
@@ -471,20 +1181,34 @@ export function createRenderer(canvas) {
         ctx.beginPath();
         ctx.arc(h.x + 60, GROUND_Y - 22, 24, Math.PI, 0);
         ctx.fill();
+        // Flickering flame: inner radius breathes with sin(state.time).
+        const flick = 1 + Math.sin(state.time * 7 + h.x * 0.01) * 0.18;
         ctx.fillStyle = '#ffb347';
         ctx.beginPath();
-        ctx.arc(h.x + 60, GROUND_Y - 22, 15, Math.PI, 0);
+        ctx.arc(h.x + 60, GROUND_Y - 22, 15 * flick, Math.PI, 0);
         ctx.fill();
         ctx.fillStyle = '#ff6b1e';
         ctx.beginPath();
-        ctx.arc(h.x + 60, GROUND_Y - 22, 8, Math.PI, 0);
+        ctx.arc(h.x + 60, GROUND_Y - 22, 8 * flick, Math.PI, 0);
         ctx.fill();
+        // Embers glowing in the mouth.
+        ctx.fillStyle = '#ffd28a';
+        for (let e = 0; e < 3; e += 1) {
+          ctx.beginPath();
+          ctx.arc(h.x + 44 + e * 16, GROUND_Y - 10 - (e % 2) * 4, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else if (h.kind === 'knife') {
         // A carving knife on a wooden frame, blade at head height.
         ctx.fillStyle = mix('#7a5a38', '#241a10', d);
         ctx.fillRect(h.x, GROUND_Y - 196, 8, 196);
         ctx.fillRect(h.x + 46, GROUND_Y - 196, 8, 196);
         ctx.fillRect(h.x, GROUND_Y - 196, 54, 10);
+        rimPath(state, 2, () => {
+          ctx.beginPath();
+          ctx.moveTo(h.x, GROUND_Y - 196);
+          ctx.lineTo(h.x, GROUND_Y);
+        });
         const sway = Math.sin(state.time * 2.2 + h.x * 0.01) * 4;
         ctx.save();
         ctx.translate(h.x + 27 + sway, GROUND_Y - 186);
@@ -522,6 +1246,11 @@ export function createRenderer(canvas) {
       ctx.ellipse(s.x + 65, GROUND_Y - 50, 65, 50, 0, Math.PI, 0);
       ctx.fill();
       ctx.fillRect(s.x, GROUND_Y - 50, 130, 50);
+      rimPath(state, 4, () => {
+        ctx.beginPath();
+        ctx.ellipse(s.x + 65, GROUND_Y - 50, 65, 50, 0, Math.PI * 1.02, Math.PI * 1.5);
+      });
+      strawStrokes(s.x + 65, GROUND_Y - 50, 58, 22, Math.PI, Math.PI * 2);
       ctx.strokeStyle = mix('#b9852f', '#5a4218', d);
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -576,6 +1305,7 @@ export function createRenderer(canvas) {
 
   // While hidden the turkey is behind the hay front: only its fanned tail
   // feathers and a touch of red wattle peek above the stack's top edge.
+  // Same layered treatment as the standing tail: shaft, tip, sheen, rim.
   function drawHiddenTurkey(state) {
     const cx = PLAYER.x + 32;
     let stack = null;
@@ -586,6 +1316,17 @@ export function createRenderer(canvas) {
     if (!stack) return;
     const topY = GROUND_Y - HIDE.height;
     const midX = stack.x + stack.width / 2;
+    // Darker back row first, then the front row that peeks over the top.
+    for (let i = -1; i <= 1; i += 1) {
+      ctx.save();
+      ctx.translate(midX + i * 22, topY + 8);
+      ctx.rotate(i * 0.45);
+      ctx.fillStyle = '#6e4520';
+      ctx.beginPath();
+      ctx.ellipse(0, -16, 11, 22, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     for (let i = -1; i <= 1; i += 1) {
       ctx.save();
       ctx.translate(midX + i * 16, topY + 4);
@@ -594,6 +1335,23 @@ export function createRenderer(canvas) {
       ctx.beginPath();
       ctx.ellipse(0, -18, 10, 20, 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = '#5a3a1a';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -2);
+      ctx.lineTo(0, -34);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 220, 150, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(0, -18, 10, 20, 0, Math.PI * 0.6, Math.PI * 1.4);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      if (i === -1) {
+        rimPath(state, 2, () => {
+          ctx.beginPath();
+          ctx.ellipse(0, -18, 10, 20, 0, Math.PI * 0.6, Math.PI * 1.4);
+        });
+      }
       ctx.fillStyle = '#d94f3d';
       ctx.beginPath();
       ctx.ellipse(0, -34, 5, 7, 0, 0, Math.PI * 2);
@@ -604,6 +1362,10 @@ export function createRenderer(canvas) {
     ctx.beginPath();
     ctx.ellipse(midX + 26, topY + 2, 4, 8, 0.3, 0, Math.PI * 2);
     ctx.fill();
+    ctx.fillStyle = '#a82e22';
+    ctx.beginPath();
+    ctx.ellipse(midX + 27, topY + 4, 2.5, 5, 0.3, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   function drawPickups(state) {
@@ -612,7 +1374,13 @@ export function createRenderer(canvas) {
         const bob = Math.sin(state.time * 4 + p.x * 0.05) * 3;
         ctx.save();
         ctx.translate(p.x + 17, p.y + 22 + bob);
-        ctx.fillStyle = '#f5c542';
+        // Gradient cob: lit on the left (the low sun), kernel rows in two
+        // alternating shades, a bright edge highlight on the sun side.
+        const cg = ctx.createLinearGradient(-12, 0, 12, 0);
+        cg.addColorStop(0, '#ffe066');
+        cg.addColorStop(0.5, '#f5c542');
+        cg.addColorStop(1, '#d9a41e');
+        ctx.fillStyle = cg;
         ctx.beginPath();
         ctx.ellipse(0, 0, 12, 18, 0, 0, Math.PI * 2);
         ctx.fill();
@@ -620,7 +1388,19 @@ export function createRenderer(canvas) {
         for (let r = -1; r <= 1; r += 1) {
           ctx.fillRect(-9, r * 9, 18, 2);
         }
-        ctx.fillStyle = '#4a7c3a';
+        ctx.fillStyle = '#b9852f';
+        for (let r = -2; r <= 2; r += 1) {
+          ctx.fillRect(-2, r * 7, 4, 2);
+        }
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+        ctx.beginPath();
+        ctx.ellipse(-7, -4, 3, 10, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+        // Husk: two shaded leaves with a centre vein.
+        const hg = ctx.createLinearGradient(-18, 0, 18, 0);
+        hg.addColorStop(0, '#6a9a4a');
+        hg.addColorStop(1, '#3a5c2a');
+        ctx.fillStyle = hg;
         ctx.beginPath();
         ctx.moveTo(-12, 8);
         ctx.lineTo(-18, 22);
@@ -631,12 +1411,26 @@ export function createRenderer(canvas) {
         ctx.lineTo(4, 14);
         ctx.closePath();
         ctx.fill();
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(-12, 12);
+        ctx.lineTo(-16, 20);
+        ctx.moveTo(12, 12);
+        ctx.lineTo(16, 20);
+        ctx.stroke();
         ctx.restore();
       } else {
         const bob = Math.sin(state.time * 3 + p.x * 0.05) * 3;
         ctx.save();
         ctx.translate(p.x + 26, p.y + 24 + bob);
-        ctx.fillStyle = '#e8722a';
+        // Gradient pumpkin, lit from the upper left; three ridge curves,
+        // a bright spot, and a shaded curling stem.
+        const pg = ctx.createRadialGradient(-8, -8, 4, 0, 0, 30);
+        pg.addColorStop(0, '#f08a3a');
+        pg.addColorStop(0.6, '#e8722a');
+        pg.addColorStop(1, '#c25a1a');
+        ctx.fillStyle = pg;
         ctx.beginPath();
         ctx.ellipse(0, 0, 24, 20, 0, 0, Math.PI * 2);
         ctx.fill();
@@ -645,8 +1439,23 @@ export function createRenderer(canvas) {
         ctx.beginPath();
         ctx.ellipse(0, 0, 12, 20, 0, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.strokeStyle = 'rgba(120, 50, 10, 0.5)';
+        ctx.beginPath();
+        ctx.ellipse(-8, 0, 7, 19, 0.15, 0, Math.PI * 2);
+        ctx.ellipse(8, 0, 7, 19, -0.15, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255, 220, 170, 0.5)';
+        ctx.beginPath();
+        ctx.ellipse(-10, -9, 6, 4, -0.5, 0, Math.PI * 2);
+        ctx.fill();
         ctx.strokeStyle = '#4a7c3a';
         ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, -18);
+        ctx.quadraticCurveTo(4, -28, 10, -28);
+        ctx.stroke();
+        ctx.strokeStyle = '#2e5222';
+        ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(0, -18);
         ctx.quadraticCurveTo(4, -28, 10, -28);
@@ -774,10 +1583,13 @@ export function createRenderer(canvas) {
       ctx.translate(shx * s, shy * s);
     }
     sky(state);
+    clouds(state);
     hills(state);
+    godRays(state);
     barnBackdrop(state);
     decor(state);
     ground(state);
+    shadows(state);
     drawHazards(state);
     drawHideStacks(state, screen);
     drawPickups(state);
@@ -862,3 +1674,4 @@ export function createRenderer(canvas) {
 
   return { draw };
 }
+
