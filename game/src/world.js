@@ -3,7 +3,7 @@
 // the rules without a browser. The renderer only draws this state.
 import {
   VIEW, GROUND_Y, PX_PER_M, STEP, GOAL_M, LIVES, PLAYER, SPEED, FARMER,
-  HAZARDS, PICKUPS, PHASES, SCORE,
+  HAZARDS, PICKUPS, PHASES, SCORE, HIDE, HIDE_STACKS,
 } from './config.js';
 import { createRandom, pick, range } from './random.js';
 
@@ -51,6 +51,10 @@ export function createWorld(rngSeed) {
       },
       hazards: [],
       pickups: [],
+      hideStacks: [],
+      hide: { hidden: false, hiddenTime: 0, hideCount: 0, nearHideStack: null, forcedT: 0 },
+      hideCooldownT: 0,
+      nextHideStackAt: HIDE_STACKS.firstAt,
       particles: [],
       decor: [],
       spawnT: 2.6,
@@ -154,6 +158,21 @@ export function createWorld(rngSeed) {
     return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
   }
 
+  // A hide-stack's trigger zone: its box inflated by HIDE.triggerPad on all
+  // sides. Overlapping it while holding down (grounded) enters hide. The
+  // stack itself has no hazard collision.
+  function hideTriggerZone(s) {
+    const p = HIDE.triggerPad;
+    return { x: s.x - p, y: GROUND_Y - s.height - p, width: s.width + p * 2, height: s.height + p * 2 };
+  }
+
+  function overlappingHideStack(box) {
+    for (const s of state.hideStacks) {
+      if (overlap(box, hideTriggerZone(s))) return true;
+    }
+    return false;
+  }
+
   function hit() {
     const t = state.turkey;
     state.lives -= 1;
@@ -174,7 +193,8 @@ export function createWorld(rngSeed) {
 
   // One fixed step. `input` is { jumpPressed, jumpHeld, slideHeld }.
   // `ambient` runs the title-screen idle: the world scrolls, nothing spawns.
-  function step(dt, input = {}, ambient = false) {
+  // `opts.noHide` disables entering hide (the hurried end-shot pilot).
+  function step(dt, input = {}, ambient = false, opts = {}) {
     let events = 0;
     const t = state.turkey;
     state.time += dt;
@@ -186,6 +206,36 @@ export function createWorld(rngSeed) {
     state.trauma = Math.max(0, state.trauma - dt * 1.6);
     state.invulnT = Math.max(0, state.invulnT - dt);
     state.sinceHit += dt;
+    state.hideCooldownT = Math.max(0, state.hideCooldownT - dt);
+    state.hide.forcedT = Math.max(0, state.hide.forcedT - dt);
+
+    // Particles always animate, even while hidden.
+    for (const p of state.particles) {
+      p.life += dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 900 * dt;
+    }
+    state.particles = state.particles.filter((p) => p.life < p.maxLife);
+
+    // --- hidden: the world freezes. Only time, the gap recovery and the
+    // hide timer advance. Exit by releasing down, by jumping (exit + jump
+    // in the same step), or forced at maxTime.
+    if (state.hide.hidden) {
+      state.gap = Math.min(FARMER.maxGap, state.gap + FARMER.hideRecoverRate * dt);
+      state.hide.hiddenTime += dt;
+      const forced = state.hide.hiddenTime >= HIDE.maxTime;
+      if (!input.slideHeld || input.jumpPressed || forced) {
+        state.hide.hidden = false;
+        state.hide.hiddenTime = 0;
+        state.hideCooldownT = HIDE.reentryCooldown;
+        state.invulnT = HIDE.exitInvuln;
+        if (forced) state.hide.forcedT = 0.5;
+        // Fall through: the run resumes this step (and a jump edge fires).
+      } else {
+        return 0;
+      }
+    }
 
     const px = ambient ? 130 : speedPx();
     state.scrollX += px * dt;
@@ -205,15 +255,6 @@ export function createWorld(rngSeed) {
         d.parallax = d.type === 'barn' || d.type === 'windmill' ? 0.45 : 0.8;
       }
     }
-
-    // Particles always animate.
-    for (const p of state.particles) {
-      p.life += dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vy += 900 * dt;
-    }
-    state.particles = state.particles.filter((p) => p.life < p.maxLife);
 
     if (ambient) return 0;
 
@@ -265,8 +306,18 @@ export function createWorld(rngSeed) {
     }
     t.squash = Math.max(0, t.squash - dt * 6);
 
-    // --- slide ---
-    if (input.slideHeld && t.grounded) {
+    // --- slide / hide ---
+    // Holding down near a hide-stack ducks into it instead of sliding
+    // (cancels any active slide); sliding into a trigger zone while down
+    // is held converts to hide. Holding down mid-air never hides.
+    const box = turkeyBox();
+    if (input.slideHeld && t.grounded && !opts.noHide && state.hideCooldownT <= 0 && overlappingHideStack(box)) {
+      state.hide.hidden = true;
+      state.hide.hiddenTime = 0;
+      state.hide.hideCount += 1;
+      t.sliding = false;
+      t.slideT = 0;
+    } else if (input.slideHeld && t.grounded) {
       if (!t.sliding) t.slideT = PLAYER.slideTime;
       t.sliding = true;
       t.slideT -= dt;
@@ -288,8 +339,15 @@ export function createWorld(rngSeed) {
       state.pickupT = range(rng, 2.6, 4.6);
     }
 
+    // --- hide-stacks: a separate channel from the hazard spawner (own
+    // distance trigger, never consumes a hazard slot). Barn only: first at
+    // 680 m, then every 90–130 m seeded, none after 980 m.
+    if (state.distance >= state.nextHideStackAt && state.nextHideStackAt <= HIDE_STACKS.lastAt) {
+      state.hideStacks.push({ x: VIEW.width + 80, width: HIDE.width, height: HIDE.height });
+      state.nextHideStackAt += range(rng, HIDE_STACKS.spacingMin, HIDE_STACKS.spacingMax);
+    }
+
     // --- move + collide ---
-    const box = turkeyBox();
     for (const h of state.hazards) {
       h.x -= px * dt;
       // Brief post-hit invulnerability: one mistake must not cascade into
@@ -301,6 +359,24 @@ export function createWorld(rngSeed) {
       }
     }
     state.hazards = state.hazards.filter((h) => h.x + h.width > -80);
+
+    // Hide-stacks scroll with the world and never collide: the turkey runs
+    // past them (or jumps over them) unless it ducks inside.
+    for (const s of state.hideStacks) s.x -= px * dt;
+    state.hideStacks = state.hideStacks.filter((s) => s.x + s.width > -160);
+
+    // Distance from the turkey's front edge to the nearest hide-stack
+    // trigger-zone left edge ahead, or null when none is within 300 px.
+    const front = PLAYER.x + PLAYER.width;
+    let nearest = null;
+    for (const s of state.hideStacks) {
+      const triggerLeft = s.x - HIDE.triggerPad;
+      const triggerRight = s.x + s.width + HIDE.triggerPad;
+      if (triggerRight <= front) continue;
+      const d = triggerLeft - front;
+      if (d <= 300 && (nearest === null || d < nearest)) nearest = d;
+    }
+    state.hide.nearHideStack = nearest;
 
     for (const p of state.pickups) {
       p.x -= px * dt;

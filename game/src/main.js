@@ -71,6 +71,7 @@ function runGame() {
   let combo = 0;
   let comboT = 0;
   let wasGrounded = true;
+  let wasHidden = false;
 
   function announce(message) {
     status.textContent = message;
@@ -126,6 +127,9 @@ function runGame() {
     if (frame.jumpPressed && wasGrounded) audio.jump();
     const events = world.step(STEP, frame, false);
     wasGrounded = world.state.turkey.grounded;
+    // Rustle cue on the rising edge of hiding (entering only).
+    if (world.state.hide.hidden && !wasHidden) audio.hide();
+    wasHidden = world.state.hide.hidden;
     if (events & EVENT_PICKUP) {
       combo = comboT > 0 ? combo + 1 : 0;
       comboT = 2.5;

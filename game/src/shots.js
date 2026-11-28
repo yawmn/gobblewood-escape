@@ -5,13 +5,13 @@
 // same scene. The play scene's pilot looks far ahead and keeps all its lives;
 // the end scene's looks only a moment ahead, so it is caught out once the
 // hazards speed up, as a hurried player is.
-import { GROUND_Y, PLAYER, STEP } from './config.js';
+import { GROUND_Y, PLAYER, STEP, HIDE } from './config.js';
 import { EVENT_OVER, EVENT_WIN } from './world.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, SCREEN_WON } from './render.js';
 
 const START_SECONDS = 5;
-const PLAY_SECONDS = 26;
-const WIN_LIMIT_SECONDS = 180;
+const PLAY_SECONDS = 78;
+const WIN_LIMIT_SECONDS = 240;
 const END_LIMIT_SECONDS = 600;
 const HORIZON_PLAY = 0.7;
 const HORIZON_WIN = 0.9;
@@ -111,6 +111,11 @@ export function drive(world, seconds, horizon, opts = {}) {
   // steps late. A 0.35 s delay (21 steps) is a hurried player — the jump
   // lands after the safe window has closed, and the turkey is caught.
   const delaySteps = opts.delaySteps || 0;
+  const noHide = !!opts.noHide;
+  // Scripted hide: once the run passes `hideAt` metres, hold down when a
+  // hide-stack is within reach until hidden, stay hidden 1.2 s, then stop
+  // driving with the turkey still inside (the play shot's hide scene).
+  const hideAt = opts.hideAt;
   const queue = [];
   let holdingJump = false;
   // The autopilot is a level policy ("jump is the right action now"), but the
@@ -125,8 +130,23 @@ export function drive(world, seconds, horizon, opts = {}) {
     // During hit-stop the world is frozen: freeze the pilot too, or the jump
     // edge fires while nothing moves and the next fence is never jumped.
     if (world.state.hitStop > 0) {
-      world.step(STEP, {}, false);
+      world.step(STEP, {}, false, { noHide });
       continue;
+    }
+    // Scripted hide (play shot): hold down at the stack, wait hidden 1.2 s.
+    if (hideAt !== undefined && !noHide) {
+      const h = world.state.hide;
+      if (h.hidden) {
+        if (h.hiddenTime >= 1.2) break;
+        events = world.step(STEP, { slideHeld: true }, false, { noHide });
+        if (events & (EVENT_OVER | EVENT_WIN)) break;
+        continue;
+      }
+      if (world.state.distance >= hideAt && h.nearHideStack !== null && h.nearHideStack <= HIDE.reachPx) {
+        events = world.step(STEP, { slideHeld: true }, false, { noHide });
+        if (events & (EVENT_OVER | EVENT_WIN)) break;
+        continue;
+      }
     }
     const decided = autopilot(world.state, horizon, world.speedPx(), clumsy);
     let action;
@@ -147,7 +167,7 @@ export function drive(world, seconds, horizon, opts = {}) {
       jumpHeld: holdingJump || action === 'jump',
       slideHeld: action === 'slide',
     };
-    events = world.step(STEP, input, false);
+    events = world.step(STEP, input, false, { noHide });
     if (events & (EVENT_OVER | EVENT_WIN)) break;
   }
   return events;
@@ -160,10 +180,13 @@ export function drive(world, seconds, horizon, opts = {}) {
 export function stageShot(name, world) {
   world.reset();
   if (name === 'play') {
-    const events = drive(world, PLAY_SECONDS, HORIZON_PLAY);
+    // The hide scene: autopilot to ~675 m, then a scripted hide at the
+    // first hide-stack (turkey inside the hay, farmer searching).
+    const events = drive(world, PLAY_SECONDS, HORIZON_PLAY, { hideAt: 675 });
     return { screen: events & EVENT_OVER ? SCREEN_OVER : SCREEN_PLAY, best: world.state.score };
   }
   if (name === 'win') {
+    // Pure autopilot win at 1,500 m — no hide script.
     const events = drive(world, WIN_LIMIT_SECONDS, HORIZON_WIN);
     if (events & EVENT_WIN) return { screen: SCREEN_WON, best: world.state.score };
     return { screen: events & EVENT_OVER ? SCREEN_OVER : SCREEN_PLAY, best: world.state.score };
@@ -171,8 +194,9 @@ export function stageShot(name, world) {
   if (name === 'end') {
     // The hurried player: 0.35 s of reaction delay. The jump always lands
     // after the safe window has closed, so the turkey is caught — a real
-    // caught scene, not a staged one.
-    const events = drive(world, END_LIMIT_SECONDS, HORIZON_END, { delaySteps: 21 });
+    // caught scene, not a staged one. noHide keeps the pilot from ducking
+    // into a haystack instead of being caught.
+    const events = drive(world, END_LIMIT_SECONDS, HORIZON_END, { delaySteps: 21, noHide: true });
     return { screen: events & EVENT_OVER ? SCREEN_OVER : SCREEN_PLAY, best: world.state.score };
   }
   for (let i = 0; i < START_SECONDS / STEP; i += 1) world.step(STEP, {}, true);

@@ -98,6 +98,10 @@ export function createAudio() {
       tone(523, 0.12, 'triangle', 0.16);
       tone(784, 0.18, 'triangle', 0.16, null, 0.1);
     },
+    hide() {
+      // Rustle on entering a haystack: a short filtered-noise burst.
+      noise(0.25, 0.22, 900);
+    },
     win() {
       [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.28, 'triangle', 0.18, null, i * 0.12));
     },
