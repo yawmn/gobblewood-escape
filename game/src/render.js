@@ -109,7 +109,10 @@ export function createRenderer(canvas) {
       ctx.globalAlpha = 1;
     }
     // Cold moon: disc + blue-white glow, fixed deterministic position.
-    // Only once the sun has set, so the two lights never fight.
+    // N5 (G1.1): the old comment said the two lights "never fight" — they
+    // do overlap: the sun fades over d 0.80–0.95 while the moon rises over
+    // d 0.78–0.95 (about 1,170–1,425 m). The moon is still faint there, so
+    // the overlap reads fine; the comment now says so.
     if (mA > 0) {
       const mx = 1060;
       const my = 150;
@@ -124,11 +127,16 @@ export function createRenderer(canvas) {
       ctx.arc(mx, my, 34, 0, Math.PI * 2);
       ctx.fill();
       // Craters: fixed positions, same cold shading as the disc edge.
+      // G1.1: the old three (two up, one down-centre) read as a face
+      // (two eyes + a mouth). These four sit at four different heights
+      // with four different sizes, so no pair reads as eyes and no
+      // arrangement reads as a face.
       ctx.fillStyle = `rgba(190, 205, 230, ${0.85 * mA})`;
       ctx.beginPath();
-      ctx.arc(mx - 10, my - 6, 7, 0, Math.PI * 2);
-      ctx.arc(mx + 9, my + 10, 5, 0, Math.PI * 2);
-      ctx.arc(mx + 12, my - 13, 4, 0, Math.PI * 2);
+      ctx.arc(mx - 14, my - 8, 7, 0, Math.PI * 2);
+      ctx.arc(mx + 11, my + 4, 5, 0, Math.PI * 2);
+      ctx.arc(mx - 4, my + 13, 4, 0, Math.PI * 2);
+      ctx.arc(mx + 14, my - 15, 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
     // Stars come out late in the run.
@@ -142,31 +150,64 @@ export function createRenderer(canvas) {
     }
   }
 
-  // Slow dusk clouds: three soft pink-lit clusters drifting with the world
-  // (scrollX) and with time. Very low opacity — they tint empty sky, never
-  // cover the HUD (they live at y >= 94) or any gameplay. Clear at night
-  // so the moon owns the sky.
+  // Slow dusk clouds: puffy clusters lit by the low sun — a warm amber
+  // underlight along the bottom edge (the sun side) and a bright top
+  // highlight, over a warm peach body. G1.1: the old clouds were three
+  // flat ellipses in one mauve-grey fill at alpha 0.13, which read as grey
+  // smudges / flying saucers. These read as clouds because they are built
+  // from overlapping round bumps with a lit bottom and a lit top, never a
+  // single flat slab. They tint empty sky only — they live above y 78,
+  // clear of the HUD strip (0–62) and of all gameplay — and fade out
+  // smoothly as night falls so the moon owns the sky.
   function clouds(state) {
     const d = dusk(state);
     if (d > 0.85) return;
+    const fade = d > 0.7 ? Math.max(0, 1 - (d - 0.7) / 0.15) : 1;
     const defs = [
       { x: 420, y: 130, s: 1.0 },
       { x: 820, y: 200, s: 1.4 },
-      { x: 1120, y: 110, s: 0.8 },
+      { x: 1120, y: 120, s: 0.8 },
+    ];
+    // Fixed bump offsets [dx, dy, r] — one puffy cluster per cloud.
+    const bumps = [
+      [-56, 8, 24],
+      [-24, -6, 32],
+      [10, -10, 30],
+      [42, -2, 26],
+      [68, 8, 18],
     ];
     const span = VIEW.width + 500;
-    ctx.fillStyle = mix('#ffb08a', '#8a6a8a', d);
-    ctx.globalAlpha = 0.13;
     for (const c of defs) {
       let cx = (c.x - state.scrollX * 0.05 + state.time * 3) % span;
       if (cx < -250) cx += span;
+      const s = c.s;
+      // Warm underlight first, shifted down so it peeks along the bottom
+      // edge — the sun-lit underside of the cloud.
+      ctx.fillStyle = `rgba(255, 150, 70, ${0.34 * fade})`;
       ctx.beginPath();
-      ctx.ellipse(cx, c.y, 90 * c.s, 16 * c.s, 0, 0, Math.PI * 2);
-      ctx.ellipse(cx - 55 * c.s, c.y + 6, 55 * c.s, 12 * c.s, 0, 0, Math.PI * 2);
-      ctx.ellipse(cx + 60 * c.s, c.y + 5, 60 * c.s, 13 * c.s, 0, 0, Math.PI * 2);
+      for (const [dx, dy, r] of bumps) {
+        ctx.moveTo(cx + (dx + r) * s, c.y + (dy + 8) * s);
+        ctx.arc(cx + dx * s, c.y + (dy + 8) * s, r * s, 0, Math.PI * 2);
+      }
       ctx.fill();
+      // Warm peach body — never grey-mauve at any dusk value.
+      ctx.fillStyle = mix('#ffcf9e', '#d98a63', d);
+      ctx.globalAlpha = 0.5 * fade;
+      ctx.beginPath();
+      for (const [dx, dy, r] of bumps) {
+        ctx.moveTo(cx + (dx + r) * s, c.y + dy * s);
+        ctx.arc(cx + dx * s, c.y + dy * s, r * s, 0, Math.PI * 2);
+      }
+      ctx.fill();
+      // Bright sunlit tops on the highest bumps.
+      ctx.fillStyle = `rgba(255, 233, 192, ${0.5 * fade})`;
+      ctx.beginPath();
+      ctx.arc(cx - 24 * s, c.y - 12 * s, 12 * s, 0, Math.PI * 2);
+      ctx.arc(cx + 10 * s, c.y - 16 * s, 10 * s, 0, Math.PI * 2);
+      ctx.arc(cx + 42 * s, c.y - 8 * s, 8 * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
     }
-    ctx.globalAlpha = 1;
   }
 
   // God rays: 4 warm beams fanning down-right from the sun to the ground.
@@ -206,6 +247,12 @@ export function createRenderer(canvas) {
     const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
     const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
     return `rgb(${pa.map((v, i) => Math.round(v + (pb[i] - v) * t)).join(',')})`;
+  }
+
+  // Thousands separator for HUD distances: 1500 -> "1.500". A local
+  // helper, no locale dependency, so it renders identically everywhere.
+  function fmtM(n) {
+    return String(Math.floor(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   }
 
   // Horizontal board lines + staggered vertical seams on a barn wall.
@@ -370,7 +417,14 @@ export function createRenderer(canvas) {
     ctx.beginPath();
     ctx.arc(bx + 148, GROUND_Y - 58, 3, 0, Math.PI * 2);
     ctx.fill();
-    litWindow(bx + 198, GROUND_Y - 178, 26, 30);
+    // N6 (G1.1): the window used to sit at GROUND_Y - 178, inside the
+    // y 415–470 band where a decor barn's roof slope runs — when a decor
+    // barn overlapped this one, its roof slope sliced the window in half.
+    // The wall runs down to GROUND_Y and every roof slope stays above
+    // y 470, so the window now sits at GROUND_Y - 118 (y 502–532): fully
+    // inside the wall, below every roof line. Door (bx+104..156) and
+    // lantern (bx+174..186) are clear of it.
+    litWindow(bx + 198, GROUND_Y - 118, 26, 30);
     ctx.strokeStyle = mix('#e8dcc0', '#8a7a5a', d);
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -1498,9 +1552,11 @@ export function createRenderer(canvas) {
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillText(`SCORE ${state.score}`, 22, 32);
-    // Distance progress: the forest is the goal. The label is drawn twice,
-    // clipped: dark on the gold fill, cream on the grey track, so it stays
-    // readable at any progress (the v2 label is longer: "698 m / 1500 m").
+    // Distance progress: the forest is the goal. N1 (G1.1): the label used
+    // to sit INSIDE the bar, drawn twice and clipped at the fill edge — the
+    // fill boundary cut numbers mid-digit ("698 m / 150|0 m"). The label now
+    // sits BELOW the bar, one colour, never clipped, so a number can never
+    // be split. Same below-the-bar placement as the FARMER meter.
     const prog = Math.min(1, state.distance / GOAL_M);
     ctx.fillStyle = 'rgba(255,255,255,0.25)';
     ctx.fillRect(330, 22, 420, 18);
@@ -1508,20 +1564,8 @@ export function createRenderer(canvas) {
     ctx.fillRect(330, 22, 420 * prog, 18);
     ctx.font = 'bold 13px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(330, 22, 420 * prog, 18);
-    ctx.clip();
-    ctx.fillStyle = '#0d1b2e';
-    ctx.fillText(`${Math.floor(state.distance)} m / ${GOAL_M} m — ${state.phaseName}`, 540, 31);
-    ctx.restore();
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(330 + 420 * prog, 22, 420 * (1 - prog), 18);
-    ctx.clip();
     ctx.fillStyle = '#f4e8c8';
-    ctx.fillText(`${Math.floor(state.distance)} m / ${GOAL_M} m — ${state.phaseName}`, 540, 31);
-    ctx.restore();
+    ctx.fillText(`${fmtM(state.distance)} m / ${fmtM(GOAL_M)} m — ${state.phaseName}`, 540, 56);
     ctx.textAlign = 'left';
     // Farmer gap meter: red when he is close.
     const gapFrac = state.gap / FARMER.maxGap;
