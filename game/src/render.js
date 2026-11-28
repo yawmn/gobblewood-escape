@@ -1,7 +1,7 @@
 // Gobblewood Escape — the renderer. Canvas 2D, everything drawn from code:
 // no images, no fonts, no network. One palette, one low sun, readable
 // silhouettes at thumbnail size. HUD stays in a single top strip.
-import { VIEW, GROUND_Y, PX_PER_M, PLAYER, GOAL_M, PHASES } from './config.js';
+import { VIEW, GROUND_Y, PX_PER_M, PLAYER, GOAL_M, PHASES, HIDE } from './config.js';
 import { FARMER } from './config.js';
 
 export const SCREEN_TITLE = 'title';
@@ -81,6 +81,51 @@ export function createRenderer(canvas) {
       ctx.closePath();
       ctx.fill();
     }
+  }
+
+  // The Barn phase: a big red-brown barn silhouette in the background
+  // parallax layer, fence lines, warm lantern glow — outdoor barn area,
+  // not an interior. Same dusk gradient, slightly warmer.
+  function barnBackdrop(state) {
+    if (state.phaseName !== 'The Barn') return;
+    const d = dusk(state);
+    const bx = 980 - ((state.scrollX * 0.12) % 1500);
+    // Fence line across the background.
+    ctx.fillStyle = mix('#6b4a30', '#20160d', d);
+    ctx.fillRect(0, GROUND_Y - 66, VIEW.width, 7);
+    ctx.fillRect(0, GROUND_Y - 40, VIEW.width, 7);
+    for (let x = -((state.scrollX * 0.3) % 120); x < VIEW.width; x += 120) {
+      ctx.fillRect(x, GROUND_Y - 78, 9, 78);
+    }
+    // Barn silhouette.
+    ctx.fillStyle = mix('#8a3226', '#3d1710', d);
+    ctx.fillRect(bx, GROUND_Y - 200, 260, 200);
+    ctx.beginPath();
+    ctx.moveTo(bx - 14, GROUND_Y - 200);
+    ctx.lineTo(bx + 40, GROUND_Y - 258);
+    ctx.lineTo(bx + 220, GROUND_Y - 258);
+    ctx.lineTo(bx + 274, GROUND_Y - 200);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = mix('#6e271d', '#2e110b', d);
+    ctx.fillRect(bx + 104, GROUND_Y - 120, 52, 120);
+    ctx.strokeStyle = mix('#e8dcc0', '#8a7a5a', d);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(bx + 104, GROUND_Y - 120);
+    ctx.lineTo(bx + 156, GROUND_Y);
+    ctx.moveTo(bx + 156, GROUND_Y - 120);
+    ctx.lineTo(bx + 104, GROUND_Y);
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    // Warm lantern glow by the barn door.
+    const lg = ctx.createRadialGradient(bx + 180, GROUND_Y - 90, 4, bx + 180, GROUND_Y - 90, 90);
+    lg.addColorStop(0, 'rgba(255, 179, 71, 0.55)');
+    lg.addColorStop(1, 'rgba(255, 179, 71, 0)');
+    ctx.fillStyle = lg;
+    ctx.fillRect(bx + 90, GROUND_Y - 180, 180, 180);
+    ctx.fillStyle = '#ffb347';
+    ctx.fillRect(bx + 174, GROUND_Y - 96, 12, 16);
   }
 
   function decor(state) {
@@ -310,9 +355,11 @@ export function createRenderer(canvas) {
 
   function drawFarmer(state) {
     // Screen x from the gap: 30 m behind = just off the left edge, lantern glow
-    // giving him away; 0 m = on top of the turkey.
+    // giving him away; 0 m = on top of the turkey. While hidden he stops at
+    // the left edge (x ≈ 40) and searches the stack, "?" bubble above him.
     const gap = state.gap;
-    const fx = PLAYER.x - 100 - gap * 7;
+    const hidden = state.hide && state.hide.hidden;
+    const fx = hidden ? 40 : PLAYER.x - 100 - gap * 7;
     if (fx < -140) return;
     const bob = Math.sin(state.time * 9) * 3;
     ctx.save();
@@ -361,6 +408,26 @@ export function createRenderer(canvas) {
     ctx.fillStyle = '#ffb347';
     ctx.fillRect(-18, -94, 4, 3);
     ctx.fillRect(-8, -94, 4, 3);
+    // Search bubble: "?" while the turkey hides, "!" for 0.5 s after a
+    // forced exit (he found the turkey).
+    const bubble = hidden ? '?' : (state.hide && state.hide.forcedT > 0 ? '!' : null);
+    if (bubble) {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-11, -158, 17, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#e84a5f';
+      ctx.beginPath();
+      ctx.arc(-20, -138, 5, 0, Math.PI * 2);
+      ctx.arc(-26, -128, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1c130c';
+      ctx.font = 'bold 24px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(bubble, -11, -157);
+      ctx.textAlign = 'left';
+    }
     ctx.restore();
   }
 
@@ -442,6 +509,101 @@ export function createRenderer(canvas) {
         ctx.restore();
       }
     }
+  }
+
+  function drawHideStacks(state, screen) {
+    const d = dusk(state);
+    const front = PLAYER.x + PLAYER.width;
+    for (const s of state.hideStacks) {
+      // Big golden hay mound, clearly larger than a hay hazard (84 px) or a
+      // decorative bale (48 px).
+      ctx.fillStyle = mix('#d9a441', '#7a5a20', d);
+      ctx.beginPath();
+      ctx.ellipse(s.x + 65, GROUND_Y - 50, 65, 50, 0, Math.PI, 0);
+      ctx.fill();
+      ctx.fillRect(s.x, GROUND_Y - 50, 130, 50);
+      ctx.strokeStyle = mix('#b9852f', '#5a4218', d);
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(s.x + 65, GROUND_Y - 50, 52, 38, 0, Math.PI, 0);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      // Dark arched opening (60x70) on the LEFT side, facing the turkey.
+      ctx.fillStyle = '#241a10';
+      ctx.beginPath();
+      ctx.moveTo(s.x + 4, GROUND_Y);
+      ctx.lineTo(s.x + 4, GROUND_Y - 40);
+      ctx.arc(s.x + 34, GROUND_Y - 40, 30, Math.PI, 0);
+      ctx.lineTo(s.x + 64, GROUND_Y);
+      ctx.closePath();
+      ctx.fill();
+      // Straw tufts around the opening.
+      ctx.strokeStyle = mix('#e8c25e', '#8a6a28', d);
+      ctx.lineWidth = 2;
+      for (let k = 0; k < 5; k += 1) {
+        const tx = s.x + 2 + k * 14;
+        ctx.beginPath();
+        ctx.moveTo(tx, GROUND_Y - 72 - (k % 2) * 6);
+        ctx.lineTo(tx - 4, GROUND_Y - 84 - (k % 2) * 6);
+        ctx.moveTo(tx + 6, GROUND_Y - 70 - (k % 2) * 5);
+        ctx.lineTo(tx + 10, GROUND_Y - 82 - (k % 2) * 5);
+        ctx.stroke();
+      }
+      ctx.lineWidth = 1;
+      // "HOLD ↓ TO HIDE" pill above the stack when the turkey is close.
+      if (screen === SCREEN_PLAY && !state.hide.hidden) {
+        const dist = (s.x - HIDE.triggerPad) - front;
+        if (dist >= -20 && dist <= HIDE.promptRange) {
+          const pillW = 210;
+          const px0 = s.x + 65 - pillW / 2;
+          const py0 = GROUND_Y - 148;
+          ctx.fillStyle = 'rgba(10, 14, 24, 0.78)';
+          ctx.fillRect(px0, py0, pillW, 32);
+          ctx.strokeStyle = '#f5c542';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(px0, py0, pillW, 32);
+          ctx.lineWidth = 1;
+          ctx.fillStyle = '#f4e8c8';
+          ctx.font = 'bold 17px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('HOLD ↓ TO HIDE', s.x + 65, py0 + 17);
+          ctx.textAlign = 'left';
+        }
+      }
+    }
+  }
+
+  // While hidden the turkey is behind the hay front: only its fanned tail
+  // feathers and a touch of red wattle peek above the stack's top edge.
+  function drawHiddenTurkey(state) {
+    const cx = PLAYER.x + 32;
+    let stack = null;
+    for (const s of state.hideStacks) {
+      if (cx >= s.x && cx <= s.x + s.width) { stack = s; break; }
+    }
+    if (!stack) stack = state.hideStacks[0];
+    if (!stack) return;
+    const topY = GROUND_Y - HIDE.height;
+    const midX = stack.x + stack.width / 2;
+    for (let i = -1; i <= 1; i += 1) {
+      ctx.save();
+      ctx.translate(midX + i * 16, topY + 4);
+      ctx.rotate(i * 0.35);
+      ctx.fillStyle = i === 0 ? '#a06a33' : '#8a5a2b';
+      ctx.beginPath();
+      ctx.ellipse(0, -18, 10, 20, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#d94f3d';
+      ctx.beginPath();
+      ctx.ellipse(0, -34, 5, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#d94f3d';
+    ctx.beginPath();
+    ctx.ellipse(midX + 26, topY + 2, 4, 8, 0.3, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   function drawPickups(state) {
@@ -527,16 +689,30 @@ export function createRenderer(canvas) {
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillText(`SCORE ${state.score}`, 22, 32);
-    // Distance progress: the forest is the goal.
+    // Distance progress: the forest is the goal. The label is drawn twice,
+    // clipped: dark on the gold fill, cream on the grey track, so it stays
+    // readable at any progress (the v2 label is longer: "698 m / 1500 m").
     const prog = Math.min(1, state.distance / GOAL_M);
     ctx.fillStyle = 'rgba(255,255,255,0.25)';
     ctx.fillRect(330, 22, 420, 18);
     ctx.fillStyle = '#f5c542';
     ctx.fillRect(330, 22, 420 * prog, 18);
-    ctx.fillStyle = '#0d1b2e';
     ctx.font = 'bold 13px system-ui, sans-serif';
     ctx.textAlign = 'center';
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(330, 22, 420 * prog, 18);
+    ctx.clip();
+    ctx.fillStyle = '#0d1b2e';
     ctx.fillText(`${Math.floor(state.distance)} m / ${GOAL_M} m — ${state.phaseName}`, 540, 31);
+    ctx.restore();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(330 + 420 * prog, 22, 420 * (1 - prog), 18);
+    ctx.clip();
+    ctx.fillStyle = '#f4e8c8';
+    ctx.fillText(`${Math.floor(state.distance)} m / ${GOAL_M} m — ${state.phaseName}`, 540, 31);
+    ctx.restore();
     ctx.textAlign = 'left';
     // Farmer gap meter: red when he is close.
     const gapFrac = state.gap / FARMER.maxGap;
@@ -599,13 +775,19 @@ export function createRenderer(canvas) {
     }
     sky(state);
     hills(state);
+    barnBackdrop(state);
     decor(state);
     ground(state);
     drawHazards(state);
+    drawHideStacks(state, screen);
     drawPickups(state);
     drawFarmer(state);
-    // Blink while invulnerable after a hit.
-    if (screen !== SCREEN_TITLE && !(state.invulnT > 0 && Math.floor(state.time * 12) % 2 === 1)) drawTurkey(state);
+    // Blink while invulnerable after a hit. While hidden, only tail feathers
+    // and wattle peek out of the haystack.
+    if (screen !== SCREEN_TITLE && !(state.invulnT > 0 && Math.floor(state.time * 12) % 2 === 1)) {
+      if (state.hide && state.hide.hidden) drawHiddenTurkey(state);
+      else drawTurkey(state);
+    }
     drawParticles(state);
 
     if (screen === SCREEN_TITLE) {
@@ -624,11 +806,11 @@ export function createRenderer(canvas) {
       ctx.fillStyle = '#f4e8c8';
       ctx.font = '26px system-ui, sans-serif';
       ctx.fillText('Thanksgiving is coming. The farmer is coming faster.', 640, 335);
-      ctx.fillText('Run 1,000 m to the forest — jump the fences, slide the knives,', 640, 372);
-      ctx.fillText('dodge the ovens, grab the corn.', 640, 409);
+      ctx.fillText('Run 1,500 m to the forest — jump the fences, slide the knives,', 640, 372);
+      ctx.fillText('dodge the ovens, hide in the haystacks, grab the corn.', 640, 409);
       ctx.font = 'bold 28px system-ui, sans-serif';
       ctx.fillStyle = '#ffd682';
-      ctx.fillText('SPACE / ↑ / CLICK to jump  •  ↓ to slide  •  P pause  •  M mute', 640, 480);
+      ctx.fillText('SPACE / ↑ / CLICK to jump  •  HOLD ↓ to slide / hide in haystack  •  P pause  •  M mute', 640, 480);
       ctx.font = 'bold 30px system-ui, sans-serif';
       ctx.fillStyle = Math.sin(state.time * 4) > 0 ? '#ffffff' : '#f5c542';
       ctx.fillText('PRESS SPACE OR CLICK TO RUN', 640, 540);

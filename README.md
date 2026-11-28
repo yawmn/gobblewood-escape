@@ -6,18 +6,18 @@
 
 A turkey escape game for the [Make.fun bounty "Make the best turkey escape game"](https://make.fun/bounty/turkey-run-game-01) (`turkey-run-game-01`).
 
-**Gus the turkey sprints 1,000 m from the farmhouse to Gobblewood forest at dusk, outrunning the farmer.** Thanksgiving is coming. The farmer is coming faster. Jump the fences, slide under the carving knives, dodge the ovens, grab the corn — and don't get caught.
+**Gus the turkey sprints 1,500 m from the farmhouse to Gobblewood forest at dusk, outrunning the farmer.** Thanksgiving is coming. The farmer is coming faster. Jump the fences, slide under the carving knives, dodge the ovens, hide in the haystacks — and don't get caught.
 
 ## How to play
 
 - **Space / ↑ / click** — jump (hold for a higher jump)
-- **↓ / S** — slide under the carving knives
+- **↓ / S** — slide under the carving knives, or hold near a big haystack to **hide** inside it: the world freezes, the farmer loses ground (+3 m/s), but you stop gaining distance. Release ↓ or jump to slip out (max 3 s per hide).
 - **P** — pause, **M** — mute, **R** — restart after a run ends
 
-Three lives. Every hit costs a life and lets the farmer close 12 m; stay clean for 4 s and the gap opens back up. If the farmer reaches you, you're caught. Reach 1,000 m and Thanksgiving is cancelled.
+Three lives. Every hit costs a life and lets the farmer close 12 m; stay clean for 4 s and the gap opens back up. If the farmer reaches you, you're caught. Reach 1,500 m and Thanksgiving is cancelled.
 
 - Corn **+10**, pumpkin **+25**, escaping **+500**
-- Three phases: Farmyard (0–300 m), Cornfield (300–650 m), Forest Edge (650–1,000 m)
+- Four phases: Farmyard (0–300 m), Cornfield (300–650 m), The Barn (650–1,000 m, haystacks to hide in), Forest Edge (1,000–1,500 m)
 - Speed rises from 6.5 to 11 m/s as you run
 
 ## Run it

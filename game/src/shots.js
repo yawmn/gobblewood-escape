@@ -10,7 +10,9 @@ import { EVENT_OVER, EVENT_WIN } from './world.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, SCREEN_WON } from './render.js';
 
 const START_SECONDS = 5;
-const PLAY_SECONDS = 78;
+const PLAY_SECONDS = 100; // cap only: the drive breaks ~93 s in, once the
+// scripted hide has held 1.2 s (first stack spawns at 680 m, reached ~89 s;
+// 78 s only reached ~583 m at the real ~7.5 m/s average, before any stack)
 const WIN_LIMIT_SECONDS = 240;
 const END_LIMIT_SECONDS = 600;
 const HORIZON_PLAY = 0.7;
